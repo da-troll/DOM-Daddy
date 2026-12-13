@@ -29,6 +29,7 @@
 (async () => {
   const { htmlToMarkdown } = await import(chrome.runtime.getURL('src/lib/markdown.js'));
   const { makeMessage, makeConversation } = await import(chrome.runtime.getURL('src/lib/schema.js'));
+  const { makeComponent, pickFence, mergeAssistantParts, mergeRemountMessage } = await import(chrome.runtime.getURL('src/lib/components.js'));
 
   const SELECTORS = {
     turnAnchor: '[data-turn]',
@@ -50,6 +51,9 @@
     assistantBody: '[data-markdown-text-style="assistant-message"], [class*="MarkdownRoot"]',
     generatedImage: '[data-testid="generated-image-preview"] img, [data-testid="generated-image-gallery"] img',
     composer: '[data-chatgpt-composer]',
+    widgetViz: '[data-client-defined-widget]',
+    mermaidPreview: '[data-chatgpt-mermaid-preview], [data-code-block-preview-pane="mermaid"]',
+    writingSurface: '[data-oai-writing-block-surface]',
   };
 
   const MOUNT_POLL_MS = 30;
@@ -178,7 +182,7 @@
     return m ? Number(m[1]) : null;
   }
 
-  function messageIdOf(unit, role) {
+  function messageIdsOf(unit, role) {
     const carrier = unit.matches('[data-chatgpt-search-message-ids], [data-dil-message-id], [data-chatgpt-selection-message-id]')
       ? unit
       : unit.querySelector('[data-dil-message-id], [data-chatgpt-selection-message-id], [data-chatgpt-search-message-ids]');
@@ -186,10 +190,17 @@
       || carrier?.getAttribute('data-chatgpt-selection-message-id')
       || carrier?.getAttribute('data-chatgpt-search-message-ids')
       || '';
-    const id = raw.split(/\s+/).filter(Boolean)[0];
-    if (id) return id;
-    if (role === 'user') return unit.closest(SELECTORS.turnKey)?.getAttribute('data-turn-key') || undefined;
-    return undefined;
+    const ids = raw.split(/\s+/).filter(Boolean);
+    if (ids.length) return ids;
+    if (role === 'user') {
+      const k = unit.closest(SELECTORS.turnKey)?.getAttribute('data-turn-key');
+      return k ? [k] : [];
+    }
+    return [];
+  }
+
+  function messageIdOf(unit, role) {
+    return messageIdsOf(unit, role)[0];
   }
 
   function contentNodes(unit, role) {
@@ -311,26 +322,135 @@
     return text.trim();
   }
 
+  const widgetNodeKeys = new WeakMap();
+  let nextWidgetNodeKey = 0;
+
+  function domWidgetId(el, kind, messageKey) {
+    const hostId = el.getAttribute('data-widget-id')
+      || el.getAttribute('data-block-id')
+      || el.getAttribute('data-writing-block-id')
+      || el.getAttribute('data-oai-writing-block-id')
+      || el.getAttribute('id');
+    let key = widgetNodeKeys.get(el);
+    if (!key) {
+      // A title or position can be shared by different widgets as siblings
+      // unmount. Keep anonymous identity tied to the observed node.
+      key = hostId ? `host-${hostId}` : `node-${++nextWidgetNodeKey}`;
+      widgetNodeKeys.set(el, key);
+    }
+    return `${messageKey}-dom-${kind}-${key}`;
+  }
+
+  function extractDomComponents(root, idPrefix) {
+    const comps = [];
+    if (!root?.querySelectorAll) return comps;
+
+    root.querySelectorAll(SELECTORS.mermaidPreview).forEach(el => {
+      if (el.parentElement?.closest(SELECTORS.mermaidPreview)) return;
+      const code = el.querySelector('pre code, code')?.textContent;
+      comps.push(makeComponent({
+        id: domWidgetId(el, 'mermaid', idPrefix),
+        kind: 'diagram',
+        source: { host: 'chatgpt.com', type: 'code_block' },
+        capture: code
+          ? { status: 'complete', method: 'dom' }
+          : { status: 'reference', method: 'dom', reason: 'source-unavailable' },
+        ...(code ? { data: { shape: 'source', text: code, language: 'mermaid' } } : {}),
+      }));
+    });
+
+    root.querySelectorAll(SELECTORS.writingSurface).forEach(el => {
+      if (el.parentElement?.closest(SELECTORS.writingSurface)) return;
+      const title = el.getAttribute('aria-label')
+        || el.querySelector('h1, h2, h3')?.textContent?.trim()
+        || undefined;
+      const clone = el.cloneNode(true);
+      stripJunk(clone);
+      const md = htmlToMarkdown(clone).trim();
+      comps.push(makeComponent({
+        id: domWidgetId(el, 'writing', idPrefix),
+        kind: 'document',
+        title,
+        source: { host: 'chatgpt.com', type: 'writing_block' },
+        capture: md
+          ? { status: 'complete', method: 'dom' }
+          : { status: 'reference', method: 'dom', reason: 'source-unavailable' },
+        ...(md ? { data: { shape: 'source', text: md, language: 'markdown', mediaType: 'text/markdown' } } : {}),
+      }));
+    });
+
+    root.querySelectorAll(SELECTORS.widgetViz).forEach(el => {
+      if (el.parentElement?.closest(SELECTORS.widgetViz)) return;
+      // Skip outer wrappers that hold a specialized Mermaid or writing surface.
+      if (el.querySelector(`${SELECTORS.mermaidPreview}, ${SELECTORS.writingSurface}`)) return;
+      const widgetKind = el.getAttribute('data-client-defined-widget') || 'visualization';
+      const title = el.getAttribute('aria-label')
+        || el.querySelector('[role="heading"], h1, h2, h3, h4')?.textContent?.trim()
+        || undefined;
+      const table = el.querySelector('table');
+      let data;
+      let reason = 'source-unavailable';
+      if (table) {
+        const rows = [...table.querySelectorAll('tr')].map(tr =>
+          [...tr.children].map(td => ({ display: (td.textContent || '').trim() }))
+        );
+        if (rows.length > 1 && rows[0].length) {
+          const columns = rows[0].map((c, idx) => ({ key: `col_${idx}`, label: c.display || `Col ${idx + 1}` }));
+          data = { shape: 'table', columns, rows: rows.slice(1) };
+          reason = 'display-values-only';
+        }
+      }
+      comps.push(makeComponent({
+        id: domWidgetId(el, 'viz', idPrefix),
+        kind: widgetKind === 'visualization' ? 'chart' : 'unknown',
+        title,
+        source: { host: 'chatgpt.com', type: widgetKind },
+        capture: { status: 'partial', method: 'dom', reason },
+        ...(data ? { data } : {}),
+      }));
+    });
+
+    return comps;
+  }
+
+  function stripDomWidgets(root) {
+    [SELECTORS.widgetViz, SELECTORS.mermaidPreview, SELECTORS.writingSurface].forEach(sel => {
+      root.querySelectorAll(sel).forEach(el => el.remove());
+    });
+  }
+
   function messageFromUnit(unit, role) {
+    const id = messageIdOf(unit, role);
+    const idPrefix = id || `turn-${turnIndexOf(unit) ?? 0}-${partIndex(unit)}`;
+    const components = role === 'assistant' ? extractDomComponents(unit, idPrefix) : [];
     const chunks = [];
     let html = '';
     for (const node of contentNodes(unit, role)) {
       const prepared = prepareContent(node);
+      if (components.length) stripDomWidgets(prepared);
       let md = htmlToMarkdown(prepared).trim();
-      if (!md) md = (node.innerText || '').replace(/\s+\n/g, '\n').trim();
+      if (!md && !components.length) md = (node.innerText || '').replace(/\s+\n/g, '\n').trim();
       md = cleanRoleLabel(md, role);
       if (md && !chunks.includes(md)) chunks.push(md);
       html += prepared.innerHTML;
     }
-    const content = chunks.join('\n\n').trim();
+    const prose = chunks.join('\n\n').trim();
     const attachments = extractAttachments(unit);
-    if (!content && !attachments.length) return null;
+    if (!prose && !attachments.length && !components.length) return null;
+    const blocks = components.length
+      ? [
+          ...(prose ? [{ kind: 'markdown', text: prose }] : []),
+          ...components.map(c => ({ kind: 'component', componentId: c.id })),
+        ]
+      : undefined;
     return makeMessage({
-      id: messageIdOf(unit, role),
+      id,
       role,
-      content,
+      content: prose || undefined,
       html,
       attachments,
+      blocks,
+      components,
     });
   }
 
@@ -410,7 +530,7 @@
         const key = attrId || `${turnIdx}:${partIndex(unit)}:${role}`;
         const prev = byKey.get(key);
         if (!prev) byKey.set(key, { msg, sort, i: seenOrder++ });
-        else if ((msg.content || '').length > (prev.msg.content || '').length) byKey.set(key, { ...prev, msg });
+        else byKey.set(key, { ...prev, msg: mergeRemountMessage(prev.msg, msg) });
       }
     }
 
@@ -635,6 +755,14 @@
   const PUA_CHAR_RE = /[\ue200-\ue2ff]/g;
 
   function refReplacement(ref) {
+    if (ref.type === 'code_block' || ref.data?.widget_type === 'code_block') {
+      const body = ref.data?.content ?? ref.content;
+      if (typeof body === 'string') {
+        const lang = String(ref.data?.language || ref.language || '').trim();
+        const fence = pickFence(body);
+        return `\n\n${fence}${lang}\n${body.replace(/\n$/, '')}\n${fence}\n\n`;
+      }
+    }
     const items = Array.isArray(ref.items) ? ref.items : [];
     const links = items
       .filter(it => it && it.url)
@@ -708,6 +836,347 @@
     return typeof sec === 'number' && sec > 0 ? new Date(sec * 1000).toISOString() : undefined;
   }
 
+  function normalizeLines(s) {
+    return String(s ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  }
+
+  function normalizeChartAxes(rawAxes) {
+    if (Array.isArray(rawAxes)) {
+      return rawAxes.filter(ax => ax && typeof ax === 'object');
+    }
+    if (!rawAxes || typeof rawAxes !== 'object') return undefined;
+    return Object.entries(rawAxes)
+      .filter(([, ax]) => ax && typeof ax === 'object')
+      .map(([id, ax]) => ({ id, ...ax }));
+  }
+
+  function extractChartWidget(ref, compId) {
+    const title = ref.title || ref.data?.title || ref.alt || undefined;
+    const widgetType = ref.data?.widget_type || ref.type || 'charts_widget_v2';
+    const nativeId = ref.id ? String(ref.id) : undefined;
+    const fallbackRef = (reason = 'unsupported-payload') => makeComponent({
+      id: compId,
+      kind: 'chart',
+      title,
+      source: { host: 'chatgpt.com', type: widgetType, nativeId },
+      capture: { status: 'reference', method: 'conversation-api', reason },
+    });
+
+    try {
+      let payload = ref.data?.content;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch { payload = null; }
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return fallbackRef();
+      }
+
+      const xKey = typeof payload.xKey === 'string' && payload.xKey ? payload.xKey : 'x';
+      const rawSeries = Array.isArray(payload.series) ? payload.series : [];
+      const series = rawSeries
+        .map((s, idx) => {
+          if (typeof s === 'string') return { key: s, label: s };
+          if (!s || typeof s !== 'object') return null;
+          const key = s.key || s.dataKey || s.name || `series_${idx}`;
+          const label = s.label || s.name || key;
+          const unit = s.unit || s.valueSuffix;
+          return {
+            key,
+            label,
+            ...(typeof unit === 'string' && unit ? { unit } : {}),
+            ...(typeof (s.axisId || s.yAxisId) === 'string' && (s.axisId || s.yAxisId)
+              ? { axisId: s.axisId || s.yAxisId }
+              : {}),
+          };
+        })
+        .filter(Boolean);
+
+      const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+      const rawRows = Array.isArray(payload.data) ? payload.data.filter(isObj) : [];
+      const fmtRows = Array.isArray(payload.formattedData) ? payload.formattedData.filter(isObj) : [];
+      if (!series.length || (!rawRows.length && !fmtRows.length)) {
+        return fallbackRef();
+      }
+
+      const fmtAligned = rawRows.length > 0 && fmtRows.length === rawRows.length
+        && rawRows.every((r, i) => String(r[xKey] ?? '') === String(fmtRows[i][xKey] ?? ''));
+      const displayOnly = rawRows.length === 0 && fmtRows.length > 0;
+      const sourceRows = displayOnly ? fmtRows : rawRows;
+
+      const rows = sourceRows.map((row, idx) => {
+        const fmt = fmtAligned ? fmtRows[idx] : (displayOnly ? row : null);
+        const xCell = displayOnly
+          ? { display: row[xKey] != null ? String(row[xKey]) : undefined }
+          : {
+              ...(xKey in row ? { value: row[xKey] } : {}),
+              ...(fmt && fmt[xKey] != null ? { display: String(fmt[xKey]) } : {}),
+            };
+        const values = series.map(s => {
+          if (displayOnly) {
+            return row[s.key] != null ? { display: String(row[s.key]) } : {};
+          }
+          return {
+            ...(s.key in row ? { value: row[s.key] } : {}),
+            ...(fmt && fmt[s.key] != null ? { display: String(fmt[s.key]) } : {}),
+          };
+        });
+        return { x: xCell, values };
+      });
+
+      const axes = normalizeChartAxes(payload.axes);
+      const xAxis = axes?.find(a => a.dimension === 'x' || a.id === 'x');
+      const xLabel = payload.xLabel || payload.xAxisLabel || xAxis?.label;
+      const xUnit = payload.xUnit || xAxis?.unit;
+      return makeComponent({
+        id: compId,
+        kind: 'chart',
+        title: payload.title || title,
+        source: { host: 'chatgpt.com', type: widgetType, nativeId },
+        capture: {
+          status: displayOnly ? 'partial' : 'complete',
+          method: 'conversation-api',
+          ...(displayOnly ? { reason: 'display-values-only' } : {}),
+        },
+        data: {
+          shape: 'chart',
+          chartType: payload.chartType || 'other',
+          x: {
+            key: xKey,
+            ...(typeof xLabel === 'string' && xLabel ? { label: xLabel } : {}),
+            ...(typeof xUnit === 'string' && xUnit ? { unit: xUnit } : {}),
+          },
+          series,
+          rows,
+          ...(axes?.length ? { axes } : {}),
+        },
+      });
+    } catch {
+      return fallbackRef();
+    }
+  }
+
+  function extractApiWidgets(message, nodeIdx) {
+    const refs = Array.isArray(message.metadata?.content_references) ? message.metadata.content_references : [];
+    const widgetEntries = [];
+    const nonWidgetRefs = [];
+    const prefix = message.id || `n${nodeIdx}`;
+    let ord = 0;
+
+    for (const ref of refs) {
+      if (!ref || typeof ref !== 'object') continue;
+      const wtype = ref.data?.widget_type || ref.type;
+      const isChart = (ref.type === 'client_defined_widget' && ref.category === 'visualization')
+        || wtype === 'charts_widget_v2'
+        || ref.data?.language === 'recharts-json';
+      if (isChart) {
+        widgetEntries.push({ ref, component: extractChartWidget(ref, `${prefix}-w${ord++}`) });
+        continue;
+      }
+
+      if (ref.type === 'code_block' || wtype === 'code_block') {
+        const lang = String(ref.data?.language || ref.language || '').trim();
+        const body = ref.data?.content ?? ref.content;
+        const isPreviewable = lang.toLowerCase() === 'mermaid'
+          || !!ref.data?.preview || !!ref.preview || ref.category === 'diagram';
+        if (isPreviewable && typeof body === 'string') {
+          widgetEntries.push({
+            ref,
+            component: makeComponent({
+              id: `${prefix}-w${ord++}`,
+              kind: lang.toLowerCase() === 'mermaid' ? 'diagram' : 'code',
+              title: ref.title || ref.data?.title,
+              source: {
+                host: 'chatgpt.com',
+                type: 'code_block',
+                ...(ref.id ? { nativeId: String(ref.id) } : {}),
+              },
+              capture: { status: 'complete', method: 'conversation-api' },
+              data: { shape: 'source', text: body, ...(lang ? { language: lang } : {}) },
+            }),
+          });
+          continue;
+        }
+        // Ordinary non-previewable code_block: resolve via transcript fence, not as unknown widget.
+        nonWidgetRefs.push(ref);
+        continue;
+      }
+
+      if (ref.type === 'writing_block' || wtype === 'writing_block') {
+        const body = ref.content ?? ref.data?.content;
+        const nativeId = ref.id ?? ref.data?.id;
+        widgetEntries.push({
+          ref,
+          component: makeComponent({
+            id: `${prefix}-w${ord++}`,
+            kind: 'document',
+            title: ref.title || ref.data?.title,
+            source: {
+              host: 'chatgpt.com',
+              type: 'writing_block',
+              ...(nativeId ? { nativeId: String(nativeId) } : {}),
+            },
+            capture: typeof body === 'string'
+              ? { status: 'complete', method: 'conversation-api' }
+              : { status: 'reference', method: 'conversation-api', reason: 'source-unavailable' },
+            ...(typeof body === 'string'
+              ? { data: { shape: 'source', text: body, language: 'markdown', mediaType: 'text/markdown' } }
+              : {}),
+          }),
+        });
+        continue;
+      }
+
+      if (ref.type === 'client_defined_widget') {
+        widgetEntries.push({
+          ref,
+          component: makeComponent({
+            id: `${prefix}-w${ord++}`,
+            kind: 'unknown',
+            title: ref.title || ref.alt,
+            source: { host: 'chatgpt.com', type: wtype || 'client_defined_widget' },
+            capture: { status: 'reference', method: 'conversation-api', reason: 'unsupported-payload' },
+          }),
+        });
+        continue;
+      }
+
+      nonWidgetRefs.push(ref);
+    }
+
+    return { widgetEntries, nonWidgetRefs };
+  }
+
+  function findUnclaimedSpan(rawText, needle, claimed) {
+    if (!needle) return null;
+    let from = 0;
+    while (from <= rawText.length - needle.length) {
+      const idx = rawText.indexOf(needle, from);
+      if (idx === -1) return null;
+      const end = idx + needle.length;
+      const overlaps = claimed.some(s => idx < s.end && end > s.start);
+      if (!overlaps) return { start: idx, end };
+      from = idx + 1;
+    }
+    return null;
+  }
+
+  function findBoundarySpan(normText, candidate, claimed) {
+    const normCand = normalizeLines(candidate);
+    if (!normCand) return null;
+    let from = 0;
+    while (from <= normText.length - normCand.length) {
+      const idx = normText.indexOf(normCand, from);
+      if (idx === -1) return null;
+      const end = idx + normCand.length;
+      const beforeOk = idx === 0 || normText.slice(Math.max(0, idx - 2), idx) === '\n\n' || normText[idx - 1] === '\n';
+      const afterOk = end === normText.length || normText.slice(end, end + 2) === '\n\n' || normText[end] === '\n';
+      const overlaps = claimed.some(s => idx < s.end && end > s.start);
+      if (beforeOk && afterOk && !overlaps) return { start: idx, end };
+      from = idx + 1;
+    }
+    return null;
+  }
+
+  function buildApiNodePart(message, nodeIdx) {
+    const rawText = partsToText(message.content?.parts);
+    const normText = rawText.replace(/\r\n?/g, '\n');
+    const { widgetEntries, nonWidgetRefs } = extractApiWidgets(message, nodeIdx);
+    const nonWidgetMeta = { content_references: nonWidgetRefs };
+
+    if (!widgetEntries.length) {
+      const content = resolveReferences(normText, nonWidgetMeta).trim();
+      return { content };
+    }
+
+    const claimed = [];
+    for (const { ref, component } of widgetEntries) {
+      const marker = typeof ref.matched_text === 'string' && ref.matched_text
+        ? ref.matched_text.replace(/\r\n?/g, '\n')
+        : '';
+      let span = marker ? findUnclaimedSpan(normText, marker, claimed) : null;
+
+      if (!span && Number.isInteger(ref.start_idx) && Number.isInteger(ref.end_idx)
+          && ref.start_idx >= 0 && ref.end_idx > ref.start_idx && ref.end_idx <= rawText.length) {
+        const rawSlice = rawText.slice(ref.start_idx, ref.end_idx);
+        const normSlice = rawSlice.replace(/\r\n?/g, '\n');
+        const verified = (marker && normSlice === marker)
+          || (component.data?.shape === 'source' && normalizeLines(normSlice) === normalizeLines(component.data.text));
+        if (verified) {
+          const normStart = rawText.slice(0, ref.start_idx).replace(/\r\n?/g, '\n').length;
+          const normEnd = normStart + normSlice.length;
+          const overlaps = claimed.some(s => normStart < s.end && normEnd > s.start);
+          if (!overlaps) span = { start: normStart, end: normEnd };
+        }
+      }
+
+      if (!span && component.data?.shape === 'source') {
+        const lang = component.data.language || '';
+        const body = normalizeLines(component.data.text);
+        const fenced = lang ? `\`\`\`${lang}\n${body}\n\`\`\`` : `\`\`\`\n${body}\n\`\`\``;
+        span = findBoundarySpan(normText, fenced, claimed) || findBoundarySpan(normText, body, claimed);
+      }
+
+      if (span) claimed.push({ ...span, componentId: component.id });
+    }
+
+    claimed.sort((a, b) => a.start - b.start);
+    const blocks = [];
+    let cursor = 0;
+    for (const span of claimed) {
+      if (span.start > cursor) {
+        const md = resolveReferences(normText.slice(cursor, span.start), nonWidgetMeta).trim();
+        if (md) blocks.push({ kind: 'markdown', text: md });
+      }
+      blocks.push({ kind: 'component', componentId: span.componentId });
+      cursor = span.end;
+    }
+    if (cursor < normText.length) {
+      const md = resolveReferences(normText.slice(cursor), nonWidgetMeta).trim();
+      if (md) blocks.push({ kind: 'markdown', text: md });
+    }
+
+    return {
+      blocks,
+      components: widgetEntries.map(e => e.component),
+    };
+  }
+
+  function extractCanmorePart(message, nodeIdx) {
+    if (!message.recipient || !message.recipient.startsWith('canmore.')) return null;
+    const raw = typeof message.content?.text === 'string'
+      ? message.content.text
+      : partsToText(message.content?.parts);
+    if (!raw) return null;
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { return null; }
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.content !== 'string') return null;
+    if (message.recipient !== 'canmore.create_textdoc') return null;
+
+    const isCode = typeof parsed.type === 'string' && parsed.type.startsWith('code/');
+    const lang = isCode ? parsed.type.slice(5) : 'markdown';
+    const comp = makeComponent({
+      id: `${message.id || `n${nodeIdx}`}-canmore`,
+      kind: isCode ? 'code' : 'document',
+      title: typeof parsed.name === 'string' ? parsed.name : undefined,
+      source: {
+        host: 'chatgpt.com',
+        type: 'canmore',
+        ...(typeof parsed.name === 'string' && parsed.name ? { nativeId: parsed.name } : {}),
+      },
+      capture: { status: 'complete', method: 'conversation-api' },
+      data: {
+        shape: 'source',
+        text: parsed.content,
+        language: lang,
+        ...(!isCode ? { mediaType: 'text/markdown' } : {}),
+      },
+    });
+    return {
+      blocks: [{ kind: 'component', componentId: comp.id }],
+      components: [comp],
+    };
+  }
+
   function conversationFromApi(data, sessionId) {
     const mapping = data?.mapping;
     if (!mapping || typeof mapping !== 'object') throw new Error('no mapping in response');
@@ -723,12 +1192,22 @@
     }
     chain.reverse();
 
-    const messages = [];
+    const turns = [];
     let pendingReasoning = '';
     let pendingAttachments = [];
 
-    for (const node of chain) {
-      const m = node.message;
+    const flushTurn = (turn) => makeMessage({
+      id: turn.id,
+      role: turn.role,
+      ...mergeAssistantParts(turn.parts),
+      html: '',
+      reasoning: turn.reasoning || undefined,
+      attachments: turn.attachments,
+      timestamp: turn.timestamp,
+    });
+
+    for (let nodeIdx = 0; nodeIdx < chain.length; nodeIdx++) {
+      const m = chain[nodeIdx].message;
       if (!m) continue;
       const role = m.author?.role;
       const meta = m.metadata || {};
@@ -749,42 +1228,48 @@
         continue;
       }
       if (role !== 'user' && role !== 'assistant') continue;
-      // Assistant messages addressed to a tool (python, web.run, canmore …)
-      // are internal calls, not visible text.
-      if (role === 'assistant' && m.recipient && m.recipient !== 'all') continue;
-      if (ctype && ctype !== 'text' && ctype !== 'multimodal_text') continue;
 
-      const content = resolveReferences(partsToText(m.content?.parts), meta).trim();
+      let part = null;
+      if (role === 'assistant' && m.recipient && m.recipient !== 'all') {
+        part = extractCanmorePart(m, nodeIdx);
+        if (!part) continue;
+      } else {
+        if (ctype && ctype !== 'text' && ctype !== 'multimodal_text') continue;
+        part = buildApiNodePart(m, nodeIdx);
+      }
+
       const attachments = apiAttachments(m);
-      if (!content && !attachments.length) continue;
+      const hasPartContent = !!(part.content || part.blocks?.length || part.components?.length);
+      if (!hasPartContent && !attachments.length) continue;
 
       // One visible assistant turn is often several text nodes split by tool
       // calls. The app renders them as one reply, so merge them.
-      const prev = messages[messages.length - 1];
+      const prev = turns[turns.length - 1];
       if (role === 'assistant' && prev?.role === 'assistant') {
-        if (content) prev.content = prev.content ? `${prev.content}\n\n${content}` : content;
+        prev.parts.push(part);
         const extra = [...pendingAttachments, ...attachments];
-        if (extra.length) prev.attachments = [...(prev.attachments || []), ...extra];
+        if (extra.length) prev.attachments.push(...extra);
         if (pendingReasoning) prev.reasoning = prev.reasoning ? `${prev.reasoning}\n\n${pendingReasoning}` : pendingReasoning;
         pendingReasoning = '';
         pendingAttachments = [];
         continue;
       }
 
-      messages.push(makeMessage({
+      turns.push({
         id: m.id,
         role,
-        content,
-        html: '',
-        reasoning: role === 'assistant' ? (pendingReasoning || undefined) : undefined,
+        parts: [part],
+        reasoning: role === 'assistant' ? pendingReasoning : '',
         attachments: role === 'assistant' ? [...pendingAttachments, ...attachments] : attachments,
         timestamp: isoTime(m.create_time),
-      }));
+      });
       if (role === 'assistant') {
         pendingReasoning = '';
         pendingAttachments = [];
       }
     }
+
+    const messages = turns.map(flushTurn);
 
     // A trailing tool result (e.g. an image generation with no follow-up text)
     // still belongs to the last assistant turn.
@@ -864,7 +1349,11 @@
       if (!msg) return;
       const id = node.getAttribute(SELECTORS.messageIdAttr);
       if (id) {
-        if (byId.has(id)) return;
+        const prev = byId.get(id);
+        if (prev) {
+          byId.set(id, { ...prev, msg: mergeRemountMessage(prev.msg, msg) });
+          return;
+        }
         byId.set(id, { msg, sort });
         order.push({ kind: 'id', key: id });
       } else {
@@ -991,6 +1480,9 @@
 
     const id = node.getAttribute(SELECTORS.messageIdAttr) || undefined;
     const contentEl = node.querySelector(SELECTORS.messageContent) || node;
+    const components = role === 'assistant'
+      ? extractDomComponents(node, id || 'legacy')
+      : [];
 
     const reasoningEl = node.querySelector(SELECTORS.reasoningBlock);
     let reasoning;
@@ -1000,15 +1492,31 @@
 
     const clone = contentEl.cloneNode(true);
     stripJunk(clone);
+    if (components.length) stripDomWidgets(clone);
     if (reasoningEl) {
       clone.querySelectorAll(SELECTORS.reasoningBlock).forEach(el => el.remove());
     }
 
     const html = clone.innerHTML;
-    const content = htmlToMarkdown(clone);
+    const prose = htmlToMarkdown(clone).trim();
     const attachments = extractAttachments(node);
+    const blocks = components.length
+      ? [
+          ...(prose ? [{ kind: 'markdown', text: prose }] : []),
+          ...components.map(c => ({ kind: 'component', componentId: c.id })),
+        ]
+      : undefined;
 
-    return makeMessage({ id, role, content, html, reasoning, attachments });
+    return makeMessage({
+      id,
+      role,
+      content: prose || undefined,
+      html,
+      reasoning,
+      attachments,
+      blocks,
+      components,
+    });
   }
 
   function extractAttachments(node) {

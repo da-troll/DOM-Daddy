@@ -8,8 +8,10 @@
 //
 // Message = {
 //   id, role: 'user'|'assistant'|'system', content, html,
-//   reasoning?, attachments?, timestamp?
+//   reasoning?, attachments?, blocks?, components?, timestamp?
 // }
+//
+// Attachment = { name, type: 'file'|'image'|'artifact', kind?, url?, componentId? }
 //
 // Profile = {
 //   kind: 'profile',
@@ -43,6 +45,8 @@
 //   durationText?, location?, locationType?,
 //   description?, skills: string[], hiddenSkillCount: number
 // }
+
+import { renderMessageBlocksToMarkdown } from './components.js';
 
 export const SCHEMA_VERSION = 2;
 
@@ -78,14 +82,27 @@ export function makeConversation({ source, title, url, sessionId, messages }) {
   };
 }
 
-export function makeMessage({ id, role, content, html, reasoning, attachments, timestamp }) {
+export function makeMessage({ id, role, content, html, reasoning, attachments, blocks, components, timestamp }) {
+  const effectiveBlocks = blocks?.length
+    ? blocks
+    : (components?.length
+        ? [
+            ...(content ? [{ kind: 'markdown', text: content }] : []),
+            ...components.map(c => ({ kind: 'component', componentId: c.id })),
+          ]
+        : undefined);
+  const derivedContent = effectiveBlocks?.length
+    ? renderMessageBlocksToMarkdown({ blocks: effectiveBlocks, components })
+    : (content || '');
   return {
     id: id || cryptoRandomId(),
     role,
-    content: content || '',
+    content: derivedContent,
     html: html || '',
     ...(reasoning ? { reasoning } : {}),
     ...(attachments && attachments.length ? { attachments } : {}),
+    ...(effectiveBlocks?.length ? { blocks: effectiveBlocks } : {}),
+    ...(components && components.length ? { components } : {}),
     ...(timestamp ? { timestamp } : {}),
   };
 }

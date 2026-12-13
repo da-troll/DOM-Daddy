@@ -2,6 +2,14 @@
 // All formats run entirely in the browser — no server round-trip.
 
 import { prettySource } from '../lib/schema.js';
+import {
+  demoteHeadings,
+  collapseBlankLines,
+  matchFenceOpen,
+  matchFenceClose,
+  renderMessageBlocksToMarkdown,
+  renderMessageBlocksToText,
+} from '../lib/components.js';
 
 const ROLE_LABELS = {
   user: 'You',
@@ -15,29 +23,10 @@ const MD_ROLE_LABELS = {
   system: '⚙️ System',
 };
 
-// Shift every ATX heading down by `levels`, capped at h6.
-// Skips fenced code blocks so headings inside code are left alone.
-function demoteHeadings(md, levels = 2) {
-  if (!md) return md;
-  const lines = md.split('\n');
-  let inFence = false;
-  let fenceMarker = '';
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fenceMatch = line.match(/^(\s{0,3})(```+|~~~+)/);
-    if (fenceMatch) {
-      const marker = fenceMatch[2];
-      if (!inFence) { inFence = true; fenceMarker = marker[0].repeat(marker.length); }
-      else if (marker.startsWith(fenceMarker)) { inFence = false; fenceMarker = ''; }
-      continue;
-    }
-    if (inFence) continue;
-    const h = line.match(/^(#{1,6})(\s+)/);
-    if (!h) continue;
-    const newLevel = Math.min(6, h[1].length + levels);
-    lines[i] = '#'.repeat(newLevel) + h[2] + line.slice(h[0].length);
-  }
-  return lines.join('\n');
+function visibleAttachments(m) {
+  if (!m.attachments?.length) return [];
+  const compIds = new Set((m.components || []).map(c => c.id));
+  return m.attachments.filter(a => !(a.componentId && compIds.has(a.componentId)));
 }
 
 export function exportMarkdown(conv, opts = {}) {
@@ -51,16 +40,20 @@ export function exportMarkdown(conv, opts = {}) {
     parts.push('\n---\n');
     parts.push(`\n<!-- role: ${m.role} -->\n`);
     parts.push(`**${MD_ROLE_LABELS[m.role] || m.role}**\n`);
-    if (m.attachments?.length) {
-      parts.push('\n*Attachments: ' + m.attachments.map(a => a.name).join(', ') + '*\n');
+    const atts = visibleAttachments(m);
+    if (atts.length) {
+      parts.push('\n*Attachments: ' + atts.map(a => a.name).join(', ') + '*\n');
     }
     if (includeReasoning && m.reasoning) {
       parts.push('\n<details><summary>Reasoning</summary>\n\n' + demoteHeadings(m.reasoning) + '\n\n</details>\n');
     }
-    parts.push('\n' + demoteHeadings(m.content || '') + '\n');
+    const body = (m.blocks?.length || m.components?.length)
+      ? renderMessageBlocksToMarkdown(m, { demoteMarkdownBlocks: true })
+      : demoteHeadings(m.content || '');
+    parts.push('\n' + body + '\n');
   }
 
-  const text = parts.join('').replace(/\n{3,}/g, '\n\n');
+  const text = collapseBlankLines(parts.join(''));
   return {
     filename: filename(conv, 'md'),
     blob: new Blob([text], { type: 'text/markdown;charset=utf-8' }),
@@ -78,11 +71,14 @@ export function exportText(conv) {
   for (const m of conv.messages) {
     lines.push('');
     lines.push(`[${ROLE_LABELS[m.role] || m.role}]`);
-    if (m.attachments?.length) {
-      lines.push('Attachments: ' + m.attachments.map(a => a.name).join(', '));
+    const atts = visibleAttachments(m);
+    if (atts.length) {
+      lines.push('Attachments: ' + atts.map(a => a.name).join(', '));
     }
-    // Strip Markdown-ish syntax for plain text.
-    lines.push(stripMarkdown(m.content));
+    const body = (m.blocks?.length || m.components?.length)
+      ? renderMessageBlocksToText(m, stripMarkdown)
+      : stripMarkdown(m.content);
+    lines.push(body);
   }
 
   return {
@@ -100,8 +96,8 @@ export function exportJSON(conv) {
 }
 
 export function exportCSV(conv) {
-  // One row per message. Reasoning and attachments serialized into single columns.
-  const headers = ['index', 'role', 'content', 'reasoning', 'attachments', 'timestamp'];
+  // One row per message. Reasoning, attachments, and components serialized into single columns.
+  const headers = ['index', 'role', 'content', 'reasoning', 'attachments', 'timestamp', 'components'];
   const rows = [headers];
 
   conv.messages.forEach((m, i) => {
@@ -112,6 +108,7 @@ export function exportCSV(conv) {
       m.reasoning || '',
       (m.attachments || []).map(a => a.name).join('; '),
       m.timestamp || '',
+      m.components?.length ? JSON.stringify(m.components) : '',
     ]);
   });
 
@@ -497,9 +494,25 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+function stripFences(md) {
+  const lines = String(md || '').split('\n');
+  const out = [];
+  let openFence = null;
+  for (const line of lines) {
+    if (openFence) {
+      if (matchFenceClose(line, openFence)) { openFence = null; continue; }
+      out.push(line);
+      continue;
+    }
+    const open = matchFenceOpen(line);
+    if (open) { openFence = open; continue; }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 function stripMarkdown(md) {
-  return String(md || '')
-    .replace(/```[\s\S]*?```/g, m => m.replace(/```\w*\n?/g, '').replace(/```/g, ''))
+  return stripFences(md)
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')

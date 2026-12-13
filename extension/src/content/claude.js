@@ -23,6 +23,7 @@
 (async () => {
   const { htmlToMarkdown } = await import(chrome.runtime.getURL('src/lib/markdown.js'));
   const { makeMessage, makeConversation } = await import(chrome.runtime.getURL('src/lib/schema.js'));
+  const { makeComponent, mergeRemountMessage } = await import(chrome.runtime.getURL('src/lib/components.js'));
 
   const SELECTORS = {
     transcriptList: '[data-testid="transcript-list"]',
@@ -41,6 +42,7 @@
     askUserCard: '[data-testid="ask-user-answers-card"]',
     // Inline artifact cards in assistant turns: "Taste profile · Document · MD".
     artifactCard: '[class~="group/artifact-block"], [data-sheet-kind]',
+    opensArtifact: '[data-opens-artifact]',
   };
 
   const POLL_MS = 40;
@@ -71,11 +73,21 @@
       document.querySelectorAll(SELECTORS.article).forEach(art => {
         const pos = Number(art.getAttribute('aria-posinset'));
         setSize = Math.max(setSize, Number(art.getAttribute('aria-setsize')) || 0);
-        if (!pos || byPos.has(pos)) return;
-        const msg = extractFromArticle(art);
+        if (!pos) return;
+        const msg = extractFromArticle(art, pos);
+        const prev = byPos.get(pos);
+        if (prev) {
+          // Re-reading a mounted row can improve its capture, but only a
+          // newly readable position should end the scroll settle poll early.
+          if (msg) byPos.set(pos, mergeRemountMessage(prev, msg));
+          return;
+        }
         // Genuinely empty rows (interrupted turns) are recorded as null so
         // they count as seen and don't trigger the "incomplete" warning.
-        if (msg || !art.textContent.trim()) { byPos.set(pos, msg); added++; }
+        if (msg || !art.textContent.trim()) {
+          if (msg || !byPos.has(pos)) added++;
+          byPos.set(pos, msg);
+        }
       });
       return added;
     }
@@ -137,17 +149,17 @@
     return makeConversation({ source: 'claude', title: getTitle(), url: location.href, sessionId: getSessionId(), messages });
   }
 
-  function extractFromArticle(art) {
+  function extractFromArticle(art, pos) {
     const user = art.querySelector(SELECTORS.userMessage);
     if (user) return extractUser(user, art);
     const asst = art.querySelector(SELECTORS.assistantMessage);
-    if (asst) return extractAssistant(asst);
+    if (asst) return extractAssistant(asst, pos);
     const ask = art.querySelector(SELECTORS.askUserCard);
     if (ask) return extractAskUserCard(ask);
     // Unknown row shape (errored / interrupted / tool-only turn). Export its
     // cleaned text rather than silently dropping the position.
     const role = art.querySelector('[data-cds="UserMessage"]') ? 'user' : 'assistant';
-    const msg = extractAssistant(art);
+    const msg = extractAssistant(art, pos);
     return msg ? { ...msg, role } : null;
   }
 
@@ -187,7 +199,31 @@
     return makeMessage({ role: 'user', content, html, attachments });
   }
 
-  function extractAssistant(node) {
+  function parseArtifactId(el) {
+    const attr = el.getAttribute('data-opens-artifact') || '';
+    if (attr && attr !== 'true' && !/\s/.test(attr)) {
+      const m = attr.match(/artifacts?\/([A-Za-z0-9_-]+)/);
+      return m ? m[1] : attr;
+    }
+    const href = el.getAttribute('href') || el.querySelector('a[href]')?.getAttribute('href') || '';
+    const m = href.match(/\/artifacts?\/([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    return el.getAttribute('data-artifact-id') || undefined;
+  }
+
+  function extractOpenDrawerText(nativeId) {
+    if (!nativeId) return null;
+    const panel = document.querySelector(`[data-artifact-id="${nativeId}"], [data-testid="artifact-panel"]`);
+    if (!panel) return null;
+    const panelId = panel.getAttribute('data-artifact-id')
+      || panel.querySelector('[data-artifact-id]')?.getAttribute('data-artifact-id');
+    if (!panelId || panelId !== nativeId) return null;
+    const code = panel.querySelector('pre code, [contenteditable="true"], .markdown, [data-cds="Prose"]');
+    const text = code?.textContent?.trim();
+    return text || null;
+  }
+
+  function extractAssistant(node, rowKey = 'flat') {
     let reasoning;
     const thinkingEl = node.querySelector(SELECTORS.thinking);
     if (thinkingEl) reasoning = htmlToMarkdown(thinkingEl.cloneNode(true));
@@ -195,7 +231,7 @@
     // Artifact / file cards ("Taste profile · Document · MD") sit inline in
     // the answer; record them as attachments and drop the card markup so
     // their labels don't run into the prose.
-    const attachments = extractAttachments(node);
+    const { attachments, components } = extractAttachmentsAndComponents(node, rowKey);
 
     const clone = node.cloneNode(true);
     clone.querySelectorAll([
@@ -205,31 +241,96 @@
       SELECTORS.thinking,
       SELECTORS.fileCard,
       SELECTORS.artifactCard,
+      SELECTORS.opensArtifact,
       '[role="status"]',
     ].join(', ')).forEach(el => el.remove());
     stripJunk(clone);
 
     const html = clone.innerHTML;
-    const content = htmlToMarkdown(clone);
-    if (!content && !attachments.length) return null;
-    return makeMessage({ role: 'assistant', content, html, reasoning, attachments });
+    const prose = htmlToMarkdown(clone).trim();
+    if (!prose && !attachments.length && !components.length) return null;
+
+    const blocks = components.length
+      ? [
+          ...(prose ? [{ kind: 'markdown', text: prose }] : []),
+          ...components.map(c => ({ kind: 'component', componentId: c.id })),
+        ]
+      : undefined;
+
+    return makeMessage({
+      role: 'assistant',
+      content: prose || undefined,
+      html,
+      reasoning,
+      attachments,
+      blocks,
+      components,
+    });
   }
 
   function extractAttachments(node) {
-    const out = [];
+    return extractAttachmentsAndComponents(node, 'user').attachments;
+  }
+
+  function extractAttachmentsAndComponents(node, rowKey) {
+    const attachments = [];
+    const components = [];
+    const seenArtifactKeys = new Set();
+    let ord = 0;
+
     node.querySelectorAll(SELECTORS.fileCard).forEach(el => {
       const name = el.getAttribute('aria-label')
         || el.querySelector('[data-testid="file-name"]')?.textContent?.trim()
         || el.textContent.trim().slice(0, 100);
-      if (name && !out.some(a => a.name === name)) out.push({ name, type: 'file' });
+      if (name && !attachments.some(a => a.name === name)) attachments.push({ name, type: 'file' });
     });
+
+    const addArtifact = (el, rawName, kind) => {
+      const nativeId = parseArtifactId(el);
+      const name = rawName?.trim().slice(0, 100);
+      const dedupeKey = nativeId ? `id:${nativeId}` : (name ? `name:${name.toLowerCase()}` : null);
+      if (!dedupeKey || seenArtifactKeys.has(dedupeKey)) return;
+      seenArtifactKeys.add(dedupeKey);
+
+      const compId = nativeId ? `claude-r${rowKey}-art-${nativeId}` : `claude-r${rowKey}-art-${ord++}`;
+      const openText = extractOpenDrawerText(nativeId);
+      const comp = makeComponent({
+        id: compId,
+        kind: 'artifact',
+        title: name || nativeId || 'Artifact',
+        url: location.href,
+        source: {
+          host: 'claude.ai',
+          type: 'artifact',
+          ...(nativeId ? { nativeId } : {}),
+        },
+        capture: openText
+          ? { status: 'complete', method: 'editor' }
+          : { status: 'reference', method: 'dom', reason: 'source-unavailable' },
+        ...(openText ? { data: { shape: 'source', text: openText, language: 'markdown', mediaType: 'text/markdown' } } : {}),
+      });
+      components.push(comp);
+      attachments.push({ name: comp.title, type: 'artifact', kind: kind || 'artifact', componentId: comp.id });
+    };
+
     node.querySelectorAll(SELECTORS.artifactCard).forEach(el => {
       if (el.parentElement?.closest(SELECTORS.artifactCard)) return;   // nested match
-      const name = (el.querySelector('.truncate') || el).textContent.trim().slice(0, 100);
+      const name = (el.querySelector('.truncate') || el).textContent.trim();
       const kind = el.getAttribute('data-sheet-kind') || 'artifact';
-      if (name && !out.some(a => a.name === name)) out.push({ name, type: 'artifact', kind });
+      addArtifact(el, name, kind);
     });
-    return out;
+
+    node.querySelectorAll(SELECTORS.opensArtifact).forEach(el => {
+      if (el.closest(SELECTORS.artifactCard)) return;
+      if (el.parentElement?.closest(SELECTORS.opensArtifact)) return;
+      const name = (el.querySelector('.truncate') || el).textContent.trim()
+        || el.getAttribute('aria-label')?.trim()
+        || '';
+      if (!name) return; // skip icon-only duplicate controls without a content-bearing label
+      addArtifact(el, name, el.getAttribute('data-sheet-kind') || 'artifact');
+    });
+
+    return { attachments, components };
   }
 
   function stripJunk(root) {

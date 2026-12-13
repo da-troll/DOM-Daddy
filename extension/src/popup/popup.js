@@ -348,12 +348,29 @@ function isUseful(data, kind) {
   return false;
 }
 
+function formatComponentSummary(messages) {
+  let total = 0;
+  let refs = 0;
+  for (const m of messages || []) {
+    for (const c of m.components || []) {
+      total++;
+      if (c.capture?.status === 'reference') refs++;
+    }
+  }
+  if (!total) return '';
+  const dataCount = total - refs;
+  if (refs === total) return `${refs} ref${refs === 1 ? '' : 's'}`;
+  if (refs === 0) return `${total} component${total === 1 ? '' : 's'}`;
+  return `${dataCount} component${dataCount === 1 ? '' : 's'}, ${refs} ref${refs === 1 ? '' : 's'}`;
+}
+
 function populateMeta(data, site) {
   if (site.kind === 'conversation') {
     els.metaTitle.textContent = data.title;
     els.metaTitle.title = data.title;
     const n = data.messages.length;
-    els.metaSub.textContent = `${n} message${n === 1 ? '' : 's'} · ${prettySource(data.source)}`;
+    const compSummary = formatComponentSummary(data.messages);
+    els.metaSub.textContent = `${n} message${n === 1 ? '' : 's'} · ${prettySource(data.source)}${compSummary ? ` · ${compSummary}` : ''}`;
   } else if (site.kind === 'profile') {
     els.metaTitle.textContent = data.name || 'Profile';
     els.metaTitle.title = data.name || '';
@@ -513,10 +530,12 @@ async function onFormatClick(e) {
   // yet for this popup session). Subsequent format clicks reuse `cachedData`
   // without scrolling again unless the user explicitly hits Refresh.
   if (!cachedData && !refreshing) {
+    const snap = { gen: generation, tabId: cachedTab.id, url: cachedTab.url };
     setFormatButtonsDisabled(true);
     setStatus('Extracting…');
     try {
-      const fresh = await requestExtraction(cachedTab.id, cachedSite);
+      const fresh = await requestExtraction(snap.tabId, cachedSite);
+      if (snap.gen !== generation || cachedTab?.id !== snap.tabId || cachedTab?.url !== snap.url) return;
       if (!isUseful(fresh, cachedSite.kind)) {
         resetUI();
         setStatus('Nothing to export on this page', 'error');
@@ -525,6 +544,7 @@ async function onFormatClick(e) {
       cachedData = fresh;
       populateMeta(fresh, cachedSite);
     } catch (err) {
+      if (snap.gen !== generation || cachedTab?.id !== snap.tabId || cachedTab?.url !== snap.url) return;
       setStatus('Could not read this page', 'error');
       console.error(err);
       return;

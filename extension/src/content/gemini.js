@@ -4,6 +4,7 @@
 (async () => {
   const { htmlToMarkdown } = await import(chrome.runtime.getURL('src/lib/markdown.js'));
   const { makeMessage, makeConversation } = await import(chrome.runtime.getURL('src/lib/schema.js'));
+  const { makeComponent } = await import(chrome.runtime.getURL('src/lib/components.js'));
 
   const SELECTORS = {
     // Each conversation turn is a <user-query> followed by <model-response>.
@@ -14,6 +15,10 @@
     userText: '.query-text, [data-test-id="user-prompt"]',
     // Thinking / drafts.
     thinking: 'thought-process, [data-test-id="thinking-block"]',
+    // Native cards and preview/canvas components.
+    weatherCard: 'old-weather-card, [data-test-id="weather-card"]',
+    miniApp: 'mini-app, [data-test-id="mini-app"]',
+    canvasChip: 'immersive-entry-chip, [data-test-id="immersive-entry-chip"], inline-preview',
   };
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -59,9 +64,11 @@
 
   async function extractGemini() {
     await loadAllTurns();
-    // Walk turns in document order by selecting both kinds and sorting.
-    const userNodes = Array.from(document.querySelectorAll(SELECTORS.userQuery));
-    const modelNodes = Array.from(document.querySelectorAll(SELECTORS.modelResponse));
+    // Walk turns in document order by selecting outermost nodes and sorting.
+    const userNodes = Array.from(document.querySelectorAll(SELECTORS.userQuery))
+      .filter(n => !n.parentElement?.closest(SELECTORS.userQuery));
+    const modelNodes = Array.from(document.querySelectorAll(SELECTORS.modelResponse))
+      .filter(n => !n.parentElement?.closest(SELECTORS.modelResponse));
 
     const all = [...userNodes.map(n => ({ n, role: 'user' })),
                  ...modelNodes.map(n => ({ n, role: 'assistant' }))];
@@ -74,7 +81,7 @@
       return 0;
     });
 
-    const messages = all.map(({ n, role }) => extractMessage(n, role)).filter(Boolean);
+    const messages = all.map(({ n, role }, idx) => extractMessage(n, role, idx)).filter(Boolean);
 
     return makeConversation({
       source: 'gemini',
@@ -91,7 +98,141 @@
     return m ? m[1] : '';
   }
 
-  function extractMessage(node, role) {
+  function collectVisibleTextTokens(root) {
+    const tokens = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (n.nodeType === 3) {
+        const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
+        if (t) tokens.push(t);
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const tag = n.tagName?.toLowerCase() || '';
+      if (tag === 'svg' || tag === 'mat-icon' || tag === 'button') return;
+      if (n.getAttribute?.('aria-hidden') === 'true') return;
+      for (const c of n.childNodes || []) walk(c);
+    };
+    walk(root);
+    return tokens;
+  }
+
+  function extractWeatherCard(card, id) {
+    const title = card.querySelector('h1, h2, h3, [data-test-id="weather-location"], .location')?.textContent?.trim()
+      || card.getAttribute('aria-label')?.trim()
+      || 'Weather Forecast';
+    const sourceText = card.querySelector('[data-test-id="weather-source"], .attribution, .source')?.textContent?.trim();
+    const items = [...card.querySelectorAll('div[role="listitem"], li')];
+    const rows = [];
+    let hasTemp = false;
+    let hasPrecip = false;
+    let hasWind = false;
+
+    for (const item of items) {
+      let time = (item.querySelector('[data-test-id*="time"], .time, time')?.textContent || '').trim();
+      let temp = (item.querySelector('[data-test-id*="temp"], .temperature, .temp')?.textContent || '').trim();
+      let precip = (item.querySelector('[data-test-id*="precip"], .precipitation, .precip')?.textContent || '').trim();
+      let wind = (item.querySelector('[data-test-id*="wind"], .wind')?.textContent || '').trim();
+
+      if (!time || !temp || !precip) {
+        const tokens = collectVisibleTextTokens(item);
+        if (!time) time = tokens.find(t => /^(?:\d{1,2}(?::\d{2})?\s*(?:AM|PM)|Now)$/i.test(t)) || '';
+        if (!temp) temp = tokens.find(t => /^-?\d+(?:\.\d+)?\s*°[CF]?$/i.test(t)) || '';
+        if (!precip) precip = tokens.find(t => /^\d{1,3}\s*%$/.test(t)) || '';
+        if (!wind) wind = tokens.find(t => /\d+\s*(?:m\/s|mph|km\/h|kt)\b/i.test(t)) || '';
+      }
+
+      if (!time && !temp && !precip && !wind) continue;
+      if (temp) hasTemp = true;
+      if (precip) hasPrecip = true;
+      if (wind) hasWind = true;
+      rows.push({ time, temp, precip, wind });
+    }
+
+    const columns = [{ key: 'time', label: 'Time' }];
+    if (hasTemp) columns.push({ key: 'temp', label: 'Temperature' });
+    if (hasPrecip) columns.push({ key: 'precip', label: 'Precipitation' });
+    if (hasWind) columns.push({ key: 'wind', label: 'Wind' });
+
+    const tableRows = rows.map(r => {
+      const cells = [r.time ? { display: r.time } : {}];
+      if (hasTemp) cells.push(r.temp ? { display: r.temp } : {});
+      if (hasPrecip) cells.push(r.precip ? { display: r.precip } : {});
+      if (hasWind) cells.push(r.wind ? { display: r.wind } : {});
+      return cells;
+    });
+
+    return makeComponent({
+      id,
+      kind: 'card',
+      title,
+      ...(sourceText ? { summary: sourceText } : {}),
+      source: { host: 'gemini.google.com', type: 'weather-card' },
+      capture: tableRows.length
+        ? { status: 'partial', method: 'dom', reason: 'display-values-only' }
+        : { status: 'reference', method: 'dom', reason: 'source-unavailable' },
+      ...(tableRows.length ? { data: { shape: 'table', columns, rows: tableRows } } : {}),
+    });
+  }
+
+  function extractGeminiComponents(node, turnIdx) {
+    const comps = [];
+    let ord = 0;
+
+    node.querySelectorAll(SELECTORS.weatherCard).forEach(card => {
+      if (card.parentElement?.closest(SELECTORS.weatherCard)) return;
+      comps.push(extractWeatherCard(card, `gem-t${turnIdx}-weather-${ord++}`));
+    });
+
+    node.querySelectorAll(SELECTORS.miniApp).forEach(app => {
+      if (app.parentElement?.closest(SELECTORS.miniApp)) return;
+      const title = app.querySelector('iframe')?.getAttribute('title')?.trim()
+        || app.getAttribute('aria-label')?.trim()
+        || app.querySelector('h1, h2, h3, .title, [data-test-id="title"]')?.textContent?.trim()
+        || 'Interactive chart';
+      const nativeId = app.getAttribute('data-app-id') || app.getAttribute('id') || undefined;
+      comps.push(makeComponent({
+        id: `gem-t${turnIdx}-miniapp-${ord++}`,
+        kind: 'chart',
+        title,
+        url: location.href,
+        source: { host: 'gemini.google.com', type: 'mini-app', ...(nativeId ? { nativeId } : {}) },
+        capture: { status: 'reference', method: 'dom', reason: 'frame-unavailable' },
+      }));
+    });
+
+    node.querySelectorAll(SELECTORS.canvasChip).forEach(chip => {
+      if (chip.parentElement?.closest(SELECTORS.canvasChip)) return;
+      if (chip.closest(SELECTORS.miniApp)) return;
+      const title = chip.getAttribute('aria-label')?.trim()
+        || chip.querySelector('.title, [data-test-id="title"], h1, h2, h3')?.textContent?.trim()
+        || chip.textContent?.trim().split('\n')[0]?.slice(0, 120)
+        || 'Canvas document';
+      const nativeId = chip.getAttribute('data-artifact-id') || chip.getAttribute('data-id') || undefined;
+      const version = chip.getAttribute('data-version')
+        || chip.querySelector('[data-test-id*="version"], .version')?.textContent?.trim()
+        || undefined;
+      comps.push(makeComponent({
+        id: `gem-t${turnIdx}-canvas-${ord++}`,
+        kind: 'artifact',
+        title,
+        url: location.href,
+        source: {
+          host: 'gemini.google.com',
+          type: 'canvas',
+          ...(nativeId ? { nativeId } : {}),
+          ...(version ? { version } : {}),
+        },
+        capture: { status: 'reference', method: 'dom', reason: 'source-unavailable' },
+      }));
+    });
+
+    return comps;
+  }
+
+  function extractMessage(node, role, turnIdx = 0) {
+    const components = role === 'assistant' ? extractGeminiComponents(node, turnIdx) : [];
+
     let contentEl;
     if (role === 'user') {
       contentEl = node.querySelector(SELECTORS.userText) || node;
@@ -110,12 +251,29 @@
     if (thinkingEl) {
       clone.querySelectorAll(SELECTORS.thinking).forEach(el => el.remove());
     }
+    if (components.length) {
+      clone.querySelectorAll(`${SELECTORS.weatherCard}, ${SELECTORS.miniApp}, ${SELECTORS.canvasChip}`).forEach(el => el.remove());
+    }
 
     const html = clone.innerHTML;
-    const content = htmlToMarkdown(clone);
-    if (!content) return null;
+    const prose = htmlToMarkdown(clone).trim();
+    if (!prose && !components.length) return null;
 
-    return makeMessage({ role, content, html, reasoning });
+    const blocks = components.length
+      ? [
+          ...(prose ? [{ kind: 'markdown', text: prose }] : []),
+          ...components.map(c => ({ kind: 'component', componentId: c.id })),
+        ]
+      : undefined;
+
+    return makeMessage({
+      role,
+      content: prose || undefined,
+      html,
+      reasoning,
+      blocks,
+      components,
+    });
   }
 
   function stripJunk(root) {

@@ -92,6 +92,8 @@ Refresh button -> re-runs the whole pass against the page as it is now
 
 The shared schema (`extension/src/lib/schema.js`) is the contract between extractors and exporters. Three shapes today: `Conversation` (`kind: 'conversation'`), `Profile` (`kind: 'profile'`) and `Article` (`kind: 'article'`, RawMode).
 
+Conversation exports include supported in-chat components in both Download and Copy. ChatGPT charts export as data tables, and Mermaid and writing blocks preserve available source. Gemini weather cards export their displayed rows. Gemini mini-apps and Canvas entries and Claude artifact cards carry references when their contents are unavailable. Conversation JSON includes structured components, and CSV stores them in a trailing `components` column with one row per message.
+
 ### Why dynamic `import()` in content scripts?
 
 MV3 doesn't allow content scripts to be declared as ES modules. To still share `markdown.js` and `schema.js` across extractors, each content script does `await import(chrome.runtime.getURL('src/lib/...js'))`. The shared files are listed under `web_accessible_resources` so they're loadable from the page context.
@@ -110,7 +112,7 @@ MV3 doesn't allow content scripts to be declared as ES modules. To still share `
 - **Collapsed UIs lose data.** "Show thinking" details and LinkedIn's `…see more` may collapse content. Expand before extracting. Claude's collapsed thinking is not in the DOM at all; only the "Thought for Ns" label is.
 - **LinkedIn React hydration race.** The `entity-collection-item-*` entries on the experience page render after the load event fires. The popup polls for up to ~6 seconds while LinkedIn hydrates, so a fast re-open immediately after navigation will wait briefly rather than fail.
 - **LinkedIn `+N skills`.** The "+N skills" overflow on roles can't be pulled without clicking the chip — we capture the visible skills and store the hidden count as `hiddenSkillCount`.
-- **Canvas / Artifacts** (ChatGPT side panel, Claude artifacts) contents aren't captured. Generated-file chips, download links and artifact cards are recorded by name in the message's `attachments` and kept as text in the Markdown.
+- **Cross-origin previews.** Gemini mini-app chart data and embedded Canvas or Claude artifact source may require access to a separate preview frame. The export records a reference when that content is unavailable.
 - **No real chat timestamps.** None of the chat hosts expose creation date or per-message timestamps in the DOM, so the date in the filename is the export date.
 
 ### Filenames and download-manager extensions

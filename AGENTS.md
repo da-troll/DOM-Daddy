@@ -10,7 +10,7 @@ Manifest V3 Chrome extension (DOM Daddy) that extracts structured data from site
 
 ## Running / testing
 
-There is no build, no test suite, no linter. The loadable extension lives in `extension/` — point "Load unpacked" at that folder, not the repo root. Reload the extension after edits; content-script changes also require reloading the target tab.
+Run the regression suite with `node --test`. The extension runs without a build or linter. Point Chrome's "Load unpacked" at `extension/`. Reload the extension after edits and reload the target tab when changing content scripts.
 
 **Offline regression against a saved page.** Chrome's "Save page as → Webpage, Complete" captures the live DOM of a chat, which is enough to run a content script under jsdom: stub `chrome.runtime.getURL` to return `file://` paths into `extension/`, stub `chrome.runtime.onMessage.addListener` to capture the listener, stub `Element.prototype.scrollIntoView` / `window.scrollTo`, evaluate the script, then invoke the listener with `{ type: 'EXTRACT' }`. Lower the extractor's `MOUNT_TIMEOUT_MS` first, otherwise every unmountable placeholder waits the full timeout. This validates selectors and clean-up but *not* virtualization — a saved page never mounts anything new.
 
@@ -20,7 +20,7 @@ There is no build, no test suite, no linter. The loadable extension lives in `ex
 
 The contract between every layer is the schema in `extension/src/lib/schema.js`. There are three shapes today, discriminated by `kind`:
 
-- `Conversation` (`kind: 'conversation'`) — for the six chat hosts. Has `messages[]`; a message may carry `attachments[]` (`{ name, type }`, where `type` is `file`, `image` or `artifact`) and `reasoning`.
+- `Conversation` (`kind: 'conversation'`) — for the six chat hosts. A message can include attachments, reasoning, structured `components[]`, and ordered `blocks[]` that interleave prose with component references. Keep the Markdown `content` projection available for existing JSON consumers and the conversation CSV.
 - `Profile` (`kind: 'profile'`) — for LinkedIn (and future profile-style hosts). Has `experiences[].roles[]`.
 - `Article` (`kind: 'article'`) — for RawMode.
 
@@ -30,7 +30,7 @@ Extractors produce one; exporters consume one. Keep that boundary clean — extr
 
 **Three layers:**
 - `extension/src/content/{chatgpt,claude,gemini,aimode,aistudio,perplexity,linkedin}.js` — one extractor per host; `rawmode.js` is injected via `chrome.scripting.executeScript` and has no manifest entry.
-- `extension/src/lib/{schema,markdown}.js` — shared. `markdown.js` is a hand-rolled HTML→Markdown converter with site-aware branches (e.g. KaTeX math source extraction).
+- `extension/src/lib/{schema,markdown,components}.js` — shared. `markdown.js` converts HTML to Markdown. `components.js` normalizes component data, merges observations, and renders components for Markdown and Text.
 - `extension/src/exporters/exporters.js` — pure functions `(data, opts) => { filename, blob }`. Conversation: `exportMarkdown / Text / JSON / CSV`. Profile: `exportProfileMarkdown / JSON / CSV`. Both branches share the `filename()` helper, which keys off `data.kind`.
 
 **Extraction is async.** Every chat extractor's `EXTRACT` handler returns `true` and calls `sendResponse` from a promise, because the virtualized hosts require scrolling and waiting. A long ChatGPT/Claude thread can take 20–60 s; the popup shows "Extracting…" for the duration. Extractors save and restore the scroll position of the real scroll container (never assume `window` scrolls — every host uses an inner `overflow-y: auto` div).
@@ -61,7 +61,9 @@ Stable anchors currently relied on (verified live 2026-09-03):
 - Perplexity: `[class~="group/user-bubble"]` for user queries (timestamp in a trailing `.absolute` span, quoted snippet in a `border-l-` span, long queries CSS-clamped behind a "Read more" button but fully present in the DOM), `[data-workflow-final-text] .prose` for answers. The thread list is one flat container with one slot per item (query or answer, each wrapped in `div.w-full > div.w-full.flex.flex-col`, as of late Sep 2026); it is located as the lowest common ancestor of every mounted query and answer, never by a fixed number of parent hops (the answer's direct parent used to be the list; after a wrapper was added, that exported a single message). Off-screen items are present but *empty* slots, so the extractor scrolls each empty slot into view and harvests as it mounts. Citation pills `[data-pplx-citation-url]` are rewritten to links.
 - LinkedIn: `[componentkey^="entity-collection-item-"]` for one entry per company. The hashed CSS classes (e.g. `cf1bc804 d85601f3 ...`) churn weekly — **don't write CSS-class-based selectors**. The new SDUI framework also renders text only once (no `aria-hidden`/`visually-hidden` duplication), so the linkedin extractor parses `innerText` line-by-line into a small state machine. Two text shapes (grouped multi-role at one company vs. flat single role) are documented at the top of `linkedin.js`.
 
-Collapsed "Show thinking" details and LinkedIn `…see more` are the remaining reasons an extraction returns partial data — expand before exporting. Canvas/Artifacts panel *contents* are not captured; only the card name is recorded as an attachment. LinkedIn's `+N skills` overflow can't be read without clicking the chip; we record `hiddenSkillCount` so the export is honest about the gap.
+The ChatGPT extractor prefers the conversation API for the active branch. It reads chart, Mermaid, and writing-block payloads before stripping inline markers. The DOM fallback captures mounted widgets using host IDs or the identity of the observed element. Claude artifact references stay linked to their transcript rows and legacy attachments. Gemini weather cards export their displayed rows, and mini-apps and Canvas entries export references. Cross-origin preview capture is pending.
+
+Expand collapsed "Show thinking" details and LinkedIn `…see more` before exporting. LinkedIn's `+N skills` overflow is recorded as `hiddenSkillCount`.
 
 ## Releases and versioning
 
