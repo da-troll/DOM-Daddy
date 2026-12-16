@@ -6,46 +6,123 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header class="header">
-    <div class="header__row">
-      <h1>DOM Daddy</h1>
-      <div class="header__right">
-        <span id="status" class="status">Detecting…</span>
-        <button type="button" id="refresh-btn" class="refresh" title="Re-read the page" aria-label="Re-read the page">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="23 4 23 10 17 10"/>
-            <polyline points="1 20 1 14 7 14"/>
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-          </svg>
-        </button>
+  <div class="shell">
+    <!-- 1. Top Header Bar -->
+    <header class="header">
+      <div class="header__row">
+        <div class="brand">
+          <img class="brand__mark" src="../../icons/logo.svg" alt="" width="20" height="20">
+          <h1>DOM Daddy</h1>
+        </div>
+
+        <div class="header__right">
+          <span id="status" class="status">Detecting…</span>
+          <button type="button" id="refresh-btn" class="refresh" title="Refresh thread" aria-label="Refresh thread">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"/>
+              <polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+          </button>
+        </div>
       </div>
-    </div>
-    <p id="meta-title" class="title" hidden></p>
-    <p id="meta-sub" class="subtitle" hidden></p>
-  </header>
 
-  <main>
-    <p id="hint" class="hint" hidden></p>
-    <button id="hint-action" class="hint-action" hidden>Take me there</button>
+      <!-- 2. Thread Context & Live Capture Readout -->
+      <div class="context" id="context" hidden>
+        <p id="meta-title" class="title" hidden></p>
+        <p id="meta-sub" class="subtitle" hidden></p>
+      </div>
+    </header>
 
-    <div class="mode" id="mode" role="group" aria-label="Button action" hidden>
-      <button type="button" class="mode__opt" data-mode="download" id="mode-download" aria-pressed="false">Download</button>
-      <button type="button" class="mode__opt is-active" data-mode="clipboard" id="mode-clipboard" aria-pressed="true">Copy</button>
-    </div>
+    <main class="main">
+      <p id="hint" class="hint" hidden></p>
+      <button type="button" id="hint-action" class="hint-action" hidden>Take me there</button>
 
-    <section class="formats" id="formats" hidden>
-      <button class="fmt fmt--analyze" id="analyze-btn" hidden>Analyze Page</button>
-      <button class="fmt" data-format="md" id="default-fmt" hidden>Markdown</button>
-      <button class="fmt" data-format="txt" hidden>Text</button>
-      <button class="fmt" data-format="json" hidden>JSON</button>
-      <button class="fmt" data-format="csv" hidden>CSV</button>
-    </section>
+      <!-- 3. Configure Zone (Filter + Output Mode) -->
+      <div class="configure" id="configure">
+        <div class="option-card" id="options" hidden>
+          <label class="option">
+            <input type="checkbox" id="opt-reasoning" checked>
+            <span>Include reasoning blocks</span>
+          </label>
+        </div>
 
-    <label class="option" id="options" hidden>
-      <input type="checkbox" id="opt-reasoning" checked>
-      <span>Include reasoning blocks</span>
-    </label>
-  </main>
+        <div class="mode" id="mode" role="tablist" aria-label="Output mode" hidden>
+          <button type="button" class="mode__opt" role="tab" data-mode="download" id="mode-download" aria-selected="false" aria-pressed="false">
+            <svg class="mode__icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span>Download</span>
+          </button>
+          <button type="button" class="mode__opt is-active" role="tab" data-mode="clipboard" id="mode-clipboard" aria-selected="true" aria-pressed="true">
+            <svg class="mode__icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Copy</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. Hairline Divider & Format Extraction Grid -->
+      <div class="extract-zone" id="extract-zone" hidden>
+        <div class="extract-zone__head" id="extract-head" hidden>
+          <span class="extract-zone__label">Extract as</span>
+          <span class="extract-zone__hint" id="mode-hint">Copies to clipboard</span>
+        </div>
+
+        <section class="formats" id="formats" role="group" aria-label="Export formats" hidden>
+          <button type="button" class="fmt fmt--analyze" id="analyze-btn" hidden>Analyze Page</button>
+
+          <button type="button" class="fmt" data-format="md" id="default-fmt" hidden>
+            <span class="fmt__text">
+              <span class="fmt__name">Markdown</span>
+              <span class="fmt__ext">.md</span>
+            </span>
+            <span class="fmt__action" aria-hidden="true">
+              <svg class="icon-copy" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="icon-download" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+          </button>
+
+          <button type="button" class="fmt" data-format="txt" hidden>
+            <span class="fmt__text">
+              <span class="fmt__name">Text</span>
+              <span class="fmt__ext">.txt</span>
+            </span>
+            <span class="fmt__action" aria-hidden="true">
+              <svg class="icon-copy" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="icon-download" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+          </button>
+
+          <button type="button" class="fmt" data-format="json" hidden>
+            <span class="fmt__text">
+              <span class="fmt__name">JSON</span>
+              <span class="fmt__ext">.json</span>
+            </span>
+            <span class="fmt__action" aria-hidden="true">
+              <svg class="icon-copy" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="icon-download" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+          </button>
+
+          <button type="button" class="fmt" data-format="csv" hidden>
+            <span class="fmt__text">
+              <span class="fmt__name">CSV</span>
+              <span class="fmt__ext">.csv</span>
+            </span>
+            <span class="fmt__action" aria-hidden="true">
+              <svg class="icon-copy" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="icon-download" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+          </button>
+        </section>
+      </div>
+    </main>
+  </div>
 
   <script type="module" src="popup.js"></script>
 </body>

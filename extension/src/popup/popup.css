@@ -1,76 +1,123 @@
-/* Catppuccin Mocha. Dark-only — no light-theme branch. */
-:root {
-  --bg:        #1e1e2e;  /* base */
-  --surface:   #313244;  /* surface0 */
-  --hover:     #45475a;  /* surface1 */
-  --border:    #45475a;  /* surface1 */
-  --fg:        #cdd6f4;  /* text */
-  --muted:     #a6adc8;  /* subtext0 */
-  --primary:   #cba6f7;  /* mauve */
-  --primary-fg:#1e1e2e;  /* contrast on mauve */
-  --secondary: #89b4fa;  /* blue */
-  --success:   #a6e3a1;  /* green */
-  --warning:   #f9e2af;  /* yellow */
-  --error:     #f38ba8;  /* red */
+/* DOM Daddy — Braun Stone design system.
+   Dark-first industrial precision: matte anodized charcoal housings,
+   bead-blasted stone typography, 1px pewter hairlines, signal-orange states. */
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
+:root {
+  --signal-orange:        #EB5E28;
+  --on-signal-orange:     #161614;
+  --signal-orange-tint:   #3A2117;
+  --status-detected:      #84C18A;
+  --status-error:         #E56B6F;
+  --status-warning:       #E9B872;
+
+  --surface:              #161614;
+  --surface-low:          #1C1B18;
+  --surface-container:    #22211E;
+  --surface-high:         #2C2B27;
+
+  --on-surface:           #F2F0EC;
+  --on-surface-muted:     #9E9A90;
+  --secondary:            #7A766E;
+
+  --outline:              #45433E;
+  --outline-variant:      #32302C;
+
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
   --radius-lg: 12px;
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --radius-full: 9999px;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 20px;
+
+  --ease-state: 100ms ease-out;
 }
 
 * { box-sizing: border-box; }
 
-/* Defense-in-depth: ensure the `hidden` HTML attribute is always honored,
-   regardless of any later display rule (a previous CSS rule was letting
-   hidden elements render on the LinkedIn wrong-page flow). */
+/* Defense-in-depth: honor HTML hidden attribute regardless of later display rules. */
 [hidden] { display: none !important; }
 
 html, body {
   margin: 0;
   padding: 0;
-  width: 320px;
-  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  width: 368px;
+  font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.5;
-  background: var(--bg);
-  color: var(--fg);
+  line-height: 20px;
+  background: var(--surface);
+  color: var(--on-surface);
   -webkit-font-smoothing: antialiased;
 }
 
+.shell {
+  padding: var(--space-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+/* --- 1. Top Header Bar --- */
+
 .header {
-  padding: 16px 16px 12px;
-  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
 }
 
 .header__row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
-.header h1 {
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex: 0 0 auto;
+}
+
+.brand__mark {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  display: block;
+}
+
+.brand h1 {
   margin: 0;
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--primary);
+  line-height: 16px;
+  letter-spacing: -0.025em;
+  color: var(--on-surface);
 }
 
 .header__right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-sm);
   min-width: 0;
-  max-width: 70%;
+  max-width: 65%;
 }
 
 .status {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.25px;
+  color: var(--on-surface-muted);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -78,9 +125,11 @@ html, body {
   text-align: right;
 }
 
-/* Refresh: re-runs detect → extract so a chat that kept going after the popup
-   first read it (or an SPA hop to another thread) is picked up. Spins while a
-   pass is running. */
+.status--detect,
+.status--ok    { color: var(--status-detected); }
+.status--raw   { color: var(--status-warning); }
+.status--error { color: var(--status-error); }
+
 .refresh {
   appearance: none;
   flex: 0 0 auto;
@@ -91,33 +140,38 @@ html, body {
   height: 24px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--muted);
+  color: var(--on-surface-muted);
   cursor: pointer;
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  transition: color var(--ease-state), background-color var(--ease-state);
 }
+
 .refresh:hover:not(:disabled) {
-  color: var(--primary);
-  background: var(--surface);
-  border-color: var(--border);
+  color: var(--on-surface);
+  background: var(--surface-high);
 }
-.refresh:disabled { cursor: progress; }
+
+.refresh:disabled { cursor: progress; opacity: 0.6; }
 .refresh.is-spinning svg { animation: refresh-spin 0.9s linear infinite; }
 @keyframes refresh-spin { to { transform: rotate(360deg); } }
 
-.status--error  { color: var(--error); }
-.status--ok     { color: var(--success); font-weight: 600; }
-.status--detect { color: var(--success); font-weight: 600; }   /* #a6e3a1 */
-.status--raw    { color: var(--warning); font-weight: 600; }
+/* --- 2. Thread Context & Live Capture Readout --- */
+
+.context {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
 
 .title {
-  margin: 12px 0 2px;
-  font-size: 13px;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 18px;
   font-weight: 600;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: var(--fg);
+  line-height: 24px;
+  letter-spacing: -0.25px;
+  color: var(--on-surface);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -125,117 +179,59 @@ html, body {
 
 .subtitle {
   margin: 0;
-  font-size: 12px;
-  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.25px;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-main { padding: 16px; }
+/* --- Main stack --- */
 
-/* Segmented control: global toggle for what the four format buttons do —
-   download a file vs copy the built output to the clipboard. A compact,
-   pill-shaped, recessed track; the active segment is a translucent mauve
-   "glass" thumb (tinted, blurred backdrop, soft mauve edge) so it clearly
-   reads as selected. The format buttons below are deliberately all equal —
-   none is highlighted, since there is no "current" format to indicate. */
-.mode {
+.main {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  margin-bottom: 14px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  flex-direction: column;
+  gap: var(--space-lg);
 }
 
-.mode__opt {
-  appearance: none;
-  flex: 1;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s, box-shadow 0.15s;
+.configure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
 }
 
-.mode__opt:hover { color: var(--fg); }
+.configure:empty { display: none; }
 
-.mode__opt.is-active {
-  color: #f5e0ff;
-  background: linear-gradient(180deg, rgba(203, 166, 247, 0.38), rgba(203, 166, 247, 0.22));
-  border-color: rgba(203, 166, 247, 0.55);
-  -webkit-backdrop-filter: blur(6px) saturate(160%);
-  backdrop-filter: blur(6px) saturate(160%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 1px 3px rgba(0, 0, 0, 0.35),
-    0 0 0 1px rgba(203, 166, 247, 0.12);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
-}
+/* --- 3. Configure Zone: Reasoning Checkbox Card --- */
 
-.formats {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.fmt {
-  appearance: none;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
+.option-card {
+  display: flex;
+  align-items: center;
+  background: var(--surface-low);
+  border: 1px solid var(--outline-variant);
   border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, transform 0.05s, filter 0.12s;
+  padding: var(--space-sm) var(--space-md);
 }
-
-.fmt:hover  { background: var(--hover); border-color: var(--muted); }
-.fmt:active { transform: translateY(1px); }
-
-/* Analyze button spans both grid columns + the 8px gap — same total width as
-   one row of two format buttons (Markdown left edge to Text right edge). */
-.fmt--analyze {
-  grid-column: 1 / -1;
-  background: var(--primary);
-  color: var(--primary-fg);
-  border-color: var(--primary);
-  font-weight: 600;
-}
-.fmt--analyze:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  filter: brightness(1.05);
-}
-
-.fmt:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .option {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-  font-size: 12px;
-  color: var(--muted);
+  gap: var(--space-sm);
+  width: 100%;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--on-surface);
   cursor: pointer;
   user-select: none;
 }
 
-/* Custom checkbox so the checked state matches the glass treatment: a small
-   rounded square that fills with the translucent mauve gradient and shows a
-   white tick when checked. */
 .option input {
   appearance: none;
   -webkit-appearance: none;
@@ -243,63 +239,242 @@ main { padding: 16px; }
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-container);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: background-color var(--ease-state), border-color var(--ease-state);
 }
 
-.option input:hover { border-color: var(--muted); }
+.option input:hover { border-color: var(--on-surface-muted); }
 
 .option input:checked {
   background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5' fill='none' stroke='%23f5e0ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat,
-    linear-gradient(180deg, rgba(203, 166, 247, 0.5), rgba(203, 166, 247, 0.3));
-  border-color: rgba(203, 166, 247, 0.65);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 1px 2px rgba(0, 0, 0, 0.35),
-    0 0 0 1px rgba(203, 166, 247, 0.12);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5' fill='none' stroke='%23161614' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px no-repeat,
+    var(--signal-orange);
+  border-color: var(--signal-orange);
 }
 
-.option input:focus-visible {
-  outline: 2px solid rgba(203, 166, 247, 0.6);
-  outline-offset: 2px;
+/* --- 3. Configure Zone: Segmented Output Mode Toggle --- */
+
+.mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: var(--space-xs);
+  background: var(--surface-low);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-full);
 }
+
+.mode__opt {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  padding: var(--space-sm) var(--space-lg);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--on-surface-muted);
+  cursor: pointer;
+  transition: color var(--ease-state), background-color var(--ease-state), border-color var(--ease-state);
+}
+
+.mode__opt:hover { color: var(--on-surface); }
+
+.mode__opt.is-active {
+  background: var(--signal-orange-tint);
+  border-color: var(--signal-orange);
+  color: var(--on-surface);
+}
+
+.mode__icon {
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.mode__opt.is-active .mode__icon {
+  color: var(--signal-orange);
+}
+
+/* --- 4. Hairline Divider & Format Extraction Grid --- */
+
+.extract-zone {
+  border-top: 1px solid var(--outline-variant);
+  padding-top: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.extract-zone--plain {
+  border-top: none;
+  padding-top: 0;
+}
+
+.extract-zone__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.extract-zone__label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.25px;
+  text-transform: uppercase;
+  color: var(--on-surface-muted);
+}
+
+.extract-zone__hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.25px;
+  color: var(--on-surface-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.formats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.fmt {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  font-family: var(--font-sans);
+  padding: var(--space-md);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  cursor: pointer;
+  transition: background-color var(--ease-state), border-color var(--ease-state), opacity var(--ease-state);
+}
+
+.fmt:hover:not(:disabled) {
+  background: var(--surface-high);
+  border-color: var(--signal-orange);
+}
+
+.fmt:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fmt__text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+.fmt__name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--on-surface);
+}
+
+.fmt__ext {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.25px;
+  color: var(--on-surface-muted);
+}
+
+.fmt__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--signal-orange);
+  flex: 0 0 auto;
+}
+
+/* Mode-driven icon visibility inside format cards */
+.formats .icon-download { display: none; }
+.formats .icon-copy     { display: block; }
+.formats.is-download .icon-download { display: block; }
+.formats.is-download .icon-copy     { display: none; }
+
+/* Analyze Page button (RawMode initial step) */
+.fmt--analyze {
+  grid-column: 1 / -1;
+  justify-content: center;
+  background: var(--signal-orange);
+  color: var(--on-signal-orange);
+  border-color: var(--signal-orange);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  padding: var(--space-md) var(--space-lg);
+}
+
+.fmt--analyze:hover:not(:disabled) {
+  background: var(--signal-orange);
+  border-color: var(--signal-orange);
+  opacity: 0.92;
+}
+
+/* --- Wrong-page hint (e.g. LinkedIn) --- */
 
 .hint {
-  margin: 0 0 12px;
-  padding: 12px;
+  margin: 0;
+  padding: var(--space-md);
   font-size: 13px;
-  line-height: 1.5;
-  color: var(--fg);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  line-height: 18px;
+  color: var(--on-surface);
+  background: var(--surface-low);
+  border: 1px solid var(--outline-variant);
   border-radius: var(--radius-md);
 }
 
 .hint-action {
   appearance: none;
-  font-family: inherit;
+  font-family: var(--font-sans);
   width: 100%;
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--primary);
-  background: var(--primary);
-  color: var(--primary-fg);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--signal-orange);
+  background: var(--signal-orange);
+  color: var(--on-signal-orange);
   border-radius: var(--radius-md);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
   cursor: pointer;
-  transition: filter 0.12s;
+  transition: opacity var(--ease-state);
 }
-.hint-action:hover { filter: brightness(1.05); }
 
-/* Suppress focus rings everywhere in the popup (intentional — we don't want
-   the user seeing a focus outline on the default-focused export button). */
-button:focus, button:focus-visible,
-input:focus,  input:focus-visible {
+.hint-action:hover { opacity: 0.92; }
+
+/* Keyboard focus rings (Signal Orange) while avoiding noisy default focus on click */
+button:focus:not(:focus-visible),
+input:focus:not(:focus-visible) {
   outline: none;
-  box-shadow: none;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--signal-orange);
+  outline-offset: 2px;
 }

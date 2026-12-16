@@ -14,7 +14,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/hero.png" alt="DOM Daddy" width="320">
+  <img src="extension/icons/logo.svg" alt="DOM Daddy Socketed Crown logo" width="160">
 </p>
 
 A Manifest V3 Chrome extension that extracts structured data from sites that fight scraping. Currently:

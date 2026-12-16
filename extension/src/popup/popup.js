@@ -75,21 +75,26 @@ const RAWMODE_SITE = {
 const els = {
   status:        document.getElementById('status'),
   refreshBtn:    document.getElementById('refresh-btn'),
+  context:       document.getElementById('context'),
   metaTitle:     document.getElementById('meta-title'),
   metaSub:       document.getElementById('meta-sub'),
+  configure:     document.getElementById('configure'),
   options:       document.getElementById('options'),
+  extractZone:   document.getElementById('extract-zone'),
+  extractHead:   document.getElementById('extract-head'),
+  modeHint:      document.getElementById('mode-hint'),
   formats:       document.getElementById('formats'),
   mode:          document.getElementById('mode'),
   modeDownload:  document.getElementById('mode-download'),
   modeClipboard: document.getElementById('mode-clipboard'),
-  optReasoning: document.getElementById('opt-reasoning'),
-  defaultFmt:   document.getElementById('default-fmt'),
-  analyzeBtn:   document.getElementById('analyze-btn'),
-  fmtTxt:       document.querySelector('button.fmt[data-format="txt"]'),
-  fmtJson:      document.querySelector('button.fmt[data-format="json"]'),
-  fmtCsv:       document.querySelector('button.fmt[data-format="csv"]'),
-  hint:         document.getElementById('hint'),
-  hintAction:   document.getElementById('hint-action'),
+  optReasoning:  document.getElementById('opt-reasoning'),
+  defaultFmt:    document.getElementById('default-fmt'),
+  analyzeBtn:    document.getElementById('analyze-btn'),
+  fmtTxt:        document.querySelector('button.fmt[data-format="txt"]'),
+  fmtJson:       document.querySelector('button.fmt[data-format="json"]'),
+  fmtCsv:        document.querySelector('button.fmt[data-format="csv"]'),
+  hint:          document.getElementById('hint'),
+  hintAction:    document.getElementById('hint-action'),
 };
 
 let cachedData = null;
@@ -191,7 +196,6 @@ async function detectAndExtract({ forceRawMode = false, forceExtract = false } =
     populatePendingMeta(tab, site);
     configureUI(site);
     revealFormatButtons();
-    els.defaultFmt?.focus();
     return;
   }
 
@@ -213,6 +217,8 @@ function populatePendingMeta(tab, site) {
   els.metaSub.textContent = `Select a format to extract · ${prettySource(site.source)}`;
   els.metaTitle.hidden = false;
   els.metaSub.hidden = false;
+  if (els.context) els.context.hidden = false;
+  updateModeHint();
 }
 
 async function runExtractionFlow(tab, site, gen) {
@@ -236,7 +242,6 @@ async function runExtractionFlow(tab, site, gen) {
     populateMeta(data, site);
     configureUI(site);
     revealFormatButtons();
-    els.defaultFmt?.focus();
   } catch (err) {
     if (gen !== generation) return;
     resetUI();
@@ -269,11 +274,19 @@ async function initRawMode(tab, gen, { force = false } = {}) {
   }
 
   // Never analyzed → show the single Analyze Page button spanning both grid columns.
-  resetUI();
+  showAnalyzeButton();
   setStatus('Unknown site. Using RawMode...', 'raw');
+  els.analyzeBtn.disabled = false;
+}
+
+function showAnalyzeButton() {
+  resetUI();
+  if (els.extractZone) {
+    els.extractZone.hidden = false;
+    els.extractZone.classList.add('extract-zone--plain');
+  }
   els.formats.hidden = false;
   els.analyzeBtn.hidden = false;
-  els.analyzeBtn.disabled = false;
 }
 
 function onAnalyzeClick() {
@@ -291,7 +304,7 @@ async function analyzeRawMode(gen) {
     const data = await injectAndExtract(tab.id, RAWMODE_SITE.script);
     if (gen !== generation) return;
     if (!isUseful(data, 'article')) {
-      if (!hadData) { resetUI(); els.formats.hidden = false; els.analyzeBtn.hidden = false; }
+      if (!hadData) { showAnalyzeButton(); }
       els.analyzeBtn.disabled = false;
       setStatus('Nothing to extract on this page', 'error');
       return;
@@ -302,7 +315,6 @@ async function analyzeRawMode(gen) {
     configureUI(RAWMODE_SITE);
     revealFormatButtons();
     setStatus(`Detected: ${data.hostname || 'page'} · RawMode`, 'detect');
-    els.defaultFmt?.focus();
   } catch (err) {
     if (gen !== generation) return;
     const msg = String(err?.message || err);
@@ -311,7 +323,7 @@ async function analyzeRawMode(gen) {
     } else {
       setStatus('Analysis failed', 'error');
     }
-    if (!hadData) { resetUI(); els.formats.hidden = false; els.analyzeBtn.hidden = false; }
+    if (!hadData) { showAnalyzeButton(); }
     els.analyzeBtn.disabled = false;
     console.error(err);
   }
@@ -386,6 +398,8 @@ function populateMeta(data, site) {
   }
   els.metaTitle.hidden = false;
   els.metaSub.hidden = false;
+  if (els.context) els.context.hidden = false;
+  updateModeHint();
 }
 
 function configureUI(site) {
@@ -395,6 +409,12 @@ function configureUI(site) {
 }
 
 function revealFormatButtons() {
+  if (els.configure) els.configure.hidden = false;
+  if (els.extractZone) {
+    els.extractZone.hidden = false;
+    els.extractZone.classList.remove('extract-zone--plain');
+  }
+  if (els.extractHead) els.extractHead.hidden = false;
   els.formats.hidden = false;
   if (els.mode)       els.mode.hidden = false;
   if (els.analyzeBtn) els.analyzeBtn.hidden = true;
@@ -402,9 +422,13 @@ function revealFormatButtons() {
   if (els.fmtTxt)     els.fmtTxt.hidden = false;
   if (els.fmtJson)    els.fmtJson.hidden = false;
   if (els.fmtCsv)     els.fmtCsv.hidden = false;
+  updateModeHint();
 }
 
 function hideExportUI() {
+  if (els.configure) els.configure.hidden = true;
+  if (els.extractZone) els.extractZone.hidden = true;
+  if (els.extractHead) els.extractHead.hidden = true;
   els.formats.hidden = true;
   els.options.hidden = true;
   if (els.mode) els.mode.hidden = true;
@@ -420,6 +444,7 @@ function hideExportUI() {
 function resetUI() {
   cachedData = null;
   hideExportUI();
+  if (els.context) els.context.hidden = true;
   els.metaTitle.hidden = true;
   els.metaSub.hidden = true;
   if (els.hint)       els.hint.hidden = true;
@@ -438,12 +463,27 @@ async function loadExportMode() {
   reflectMode();
 }
 
+function updateModeHint() {
+  if (!els.modeHint) return;
+  if (exportMode === 'clipboard') {
+    els.modeHint.textContent = 'Copies to clipboard';
+    return;
+  }
+  const source = cachedData?.source || cachedSite?.source || 'export';
+  const date = new Date().toISOString().slice(0, 10);
+  els.modeHint.textContent = `${source}-${date}.{ext}`;
+}
+
 function reflectMode() {
   const clip = exportMode === 'clipboard';
   els.modeDownload?.classList.toggle('is-active', !clip);
   els.modeClipboard?.classList.toggle('is-active', clip);
+  els.modeDownload?.setAttribute('aria-selected', String(!clip));
+  els.modeClipboard?.setAttribute('aria-selected', String(clip));
   els.modeDownload?.setAttribute('aria-pressed', String(!clip));
   els.modeClipboard?.setAttribute('aria-pressed', String(clip));
+  els.formats?.classList.toggle('is-download', !clip);
+  updateModeHint();
 }
 
 function onModeClick(e) {
