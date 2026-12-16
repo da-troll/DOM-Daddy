@@ -17,11 +17,13 @@
   <img src="extension/icons/logo.svg" alt="DOM Daddy Socketed Crown logo" width="160">
 </p>
 
-A Manifest V3 Chrome extension that extracts structured data from sites that fight scraping. Currently:
+A client-side Chrome extension for copying or downloading AI chats, LinkedIn experience, and web articles as Markdown, plain text, JSON, or CSV.
 
 - **ChatGPT, Claude, Gemini, Google AI Mode, AI Studio, Perplexity** chats → Markdown / Text / JSON / CSV
 - **LinkedIn** experience pages (`/in/{you}/details/experience/`) → Markdown / Text / JSON / CSV (one row per role)
-- **Anything else** → **RawMode**, a two-step generic extractor for any site not in the list above
+- **Other pages** → **RawMode**, which extracts readable page content on demand
+
+Supported in-chat components include ChatGPT chart data, Mermaid diagrams, and writing blocks, plus Gemini weather tables. Claude artifacts and Gemini previews include references when their contents are unavailable.
 
 Pure client-side. No server, no build step at runtime, no analytics. One vendored dependency: [Defuddle](https://github.com/kepano/defuddle) (MIT, ~290 KB ESM bundle) powers RawMode's article parsing.
 
@@ -44,6 +46,7 @@ extension/
 │   ├── lib/
 │   │   ├── schema.js                 # Conversation / Profile / Article types (kind discriminator)
 │   │   ├── markdown.js               # HTML → Markdown converter (no deps)
+│   │   ├── components.js             # Normalize and render in-chat components
 │   │   └── defuddle.js               # Vendored Defuddle bundle, powers RawMode
 │   ├── exporters/
 │   │   └── exporters.js              # export{Markdown,Text,JSON,CSV} for conversations
@@ -62,7 +65,7 @@ On any site not in the registry the popup shows `Unknown site. Using RawMode...`
 2. **Semantic walker** — first `<main>` / `<article>` / `[role="main"]` element, with nav/aside/header/footer/script stripped, run through `htmlToMarkdown`. Used when Defuddle returns no useful content.
 3. **Plain text** — `document.body.textContent` as a last-ditch fallback. Always succeeds on a non-empty page.
 
-The chosen tier is recorded in the export's `extractorTier` field so you can spot when a page fell back. The four format buttons (Markdown / Text / JSON / CSV) replace the Analyze button once analysis completes, and the result is cached in `chrome.storage.session` keyed by tab + URL. Re-opening the popup on an already-analyzed page skips the Analyze step: the cached result is shown immediately and the page is re-analyzed in the background, so content that changed since (e.g. a chat that kept going) is picked up. Navigating away or restarting the browser clears the cache.
+The export's `extractorTier` field identifies the tier that succeeded. The four format buttons replace Analyze Page after extraction. Reopening the popup for the same tab and URL shows the cached result while RawMode re-analyzes the page. The cache lasts for the browser session.
 
 ## Install (unpacked)
 
@@ -70,7 +73,7 @@ The chosen tier is recorded in the export's `extractorTier` field so you can spo
 2. Toggle **Developer mode** on (top-right).
 3. Click **Load unpacked** and select the `extension/` directory in this repo.
 4. Pin the extension to the toolbar.
-5. Open a supported page, click the icon, choose a format. The Download / Copy toggle above the format buttons decides whether the result is saved as a file or copied to the clipboard; the choice is remembered. The circular refresh button next to the status re-reads the page without closing the popup — use it when the conversation has moved on since the popup opened.
+5. Open a supported page and click the DOM Daddy icon. Choose **Copy** or **Download**, then select a format. Copy is the default, and the popup remembers your choice. For a chat, the first format click extracts the conversation. Use **Refresh thread** beside the status to pick up changes while the popup stays open.
 
 For LinkedIn specifically: open your (or another user's) profile, click **Show all experience**, and run DOM Daddy on the resulting `…/details/experience/` page. The popup will offer a "Take me there" shortcut if you click it on the wrong sub-page.
 
@@ -81,18 +84,17 @@ Works on any Chromium browser (Chrome, Edge, Brave, Arc, etc.).
 ### Data flow
 
 ```
-Popup opened
-  -> popup.js sends { type: 'EXTRACT' } to the active tab
-  -> matching content script returns { kind, ...data }
-  -> popup branches on kind, runs the right exporter
-  -> chrome.downloads saves the file, or the clipboard receives the text (Download / Copy toggle)
-
-Refresh button -> re-runs the whole pass against the page as it is now
+Open popup          -> detect active page
+Chat format click   -> extract on first use, then reuse the result
+Profile page        -> extract after detection
+RawMode             -> extract on Analyze Page, or re-analyze a cached page
+Refresh             -> re-read the active page
+Format export       -> run the exporter and copy or download the result
 ```
 
 The shared schema (`extension/src/lib/schema.js`) is the contract between extractors and exporters. Three shapes today: `Conversation` (`kind: 'conversation'`), `Profile` (`kind: 'profile'`) and `Article` (`kind: 'article'`, RawMode).
 
-Conversation exports include supported in-chat components in both Download and Copy. ChatGPT charts export as data tables, and Mermaid and writing blocks preserve available source. Gemini weather cards export their displayed rows. Gemini mini-apps and Canvas entries and Claude artifact cards carry references when their contents are unavailable. Conversation JSON includes structured components, and CSV stores them in a trailing `components` column with one row per message.
+The popup sends `{ type: 'EXTRACT' }` to the active tab and selects an exporter from the returned data kind and requested format. Markdown and plain text render chart data as readable tables. Conversation JSON includes structured components, and conversation CSV stores them in a trailing `components` column with one row per message.
 
 ### Why dynamic `import()` in content scripts?
 
@@ -108,16 +110,18 @@ MV3 doesn't allow content scripts to be declared as ES modules. To still share `
   - AI Studio: `ms-chat-turn` → `.user-prompt-container` / `.model-prompt-container` → `.turn-content`; reasoning in `<ms-thought-chunk>`. Uses CDK virtual scrolling, so the extractor scrolls the chat top→bottom and harvests each turn as it mounts.
   - Perplexity: `[class~="group/user-bubble"]` for user queries, `[data-workflow-final-text] .prose` for answers. The thread list is found as the smallest container holding every query and answer (not by fixed parent hops, which broke when Perplexity added wrapper divs). It is virtualized (off-screen turns are empty placeholders), so the extractor scrolls each slot into view and harvests as it mounts; citation pills are rewritten to links and the hidden sticky-header copy of each table is dropped.
   - LinkedIn: `[componentkey^="entity-collection-item-"]` per company entry; we parse `innerText` line-by-line and ignore hashed CSS classes entirely.
-- **Extraction scrolls the page.** Every chat host virtualizes or lazy-loads its transcript, so the extractors scroll through the conversation themselves, wait for turns to mount, and restore your scroll position afterwards. A long thread can take 20–60 s; keep the tab in the foreground while it runs — a background tab renders no frames, so nothing mounts. If an export still comes up short, the browser console will show a `[DOM Daddy]` warning saying how many turns never mounted.
+- **Some transcripts require scrolling.** ChatGPT first tries to read the active branch through its signed-in conversation API. DOM extraction may scroll and wait for older turns, then restore your scroll position. Keep the tab in the foreground for long extractions. The browser console reports known gaps with a `[DOM Daddy]` warning.
 - **Collapsed UIs lose data.** "Show thinking" details and LinkedIn's `…see more` may collapse content. Expand before extracting. Claude's collapsed thinking is not in the DOM at all; only the "Thought for Ns" label is.
 - **LinkedIn React hydration race.** The `entity-collection-item-*` entries on the experience page render after the load event fires. The popup polls for up to ~6 seconds while LinkedIn hydrates, so a fast re-open immediately after navigation will wait briefly rather than fail.
 - **LinkedIn `+N skills`.** The "+N skills" overflow on roles can't be pulled without clicking the chip — we capture the visible skills and store the hidden count as `hiddenSkillCount`.
 - **Cross-origin previews.** Gemini mini-app chart data and embedded Canvas or Claude artifact source may require access to a separate preview frame. The export records a reference when that content is unavailable.
-- **No real chat timestamps.** None of the chat hosts expose creation date or per-message timestamps in the DOM, so the date in the filename is the export date.
+- **Timestamps vary by source.** ChatGPT's signed-in API can supply per-message timestamps. Filenames use the export date.
 
 ### Filenames and download-manager extensions
 
-Conversations: `{source}-YYYYMMDD-{sessionId}.{ext}`. Profiles: `{source}-{slug}-YYYYMMDD.{ext}`.
+- Conversations use `{source}-YYYYMMDD-{sessionId}.{ext}`.
+- Profiles use `{source}-{slug}-YYYYMMDD.{ext}`.
+- RawMode uses `rawmode-{hostname-slug}-YYYYMMDD.{ext}`.
 
 If the Save As dialog shows a *different* filename than what we suggested, another installed extension is hooking `chrome.downloads.onDeterminingFilename` and overwriting our suggestion (Chrome only honors the most recently installed listener — there's no override). The popup's green "Saved …" status surfaces the *real* on-disk filename, so you can compare.
 
@@ -125,7 +129,7 @@ Known offender: **Suno Tracks Exporter**. Disable it (or any other download-mana
 
 ## Extending
 
-Agent-facing guidance (architecture, DOM anchors, how to validate against a saved page or a live tab) lives in [`AGENTS.md`](AGENTS.md); `CLAUDE.md` is a symlink to it.
+Run the regression suite with `node --test`. See [`AGENTS.md`](AGENTS.md) for DOM anchors and guidance on validating against saved pages or live tabs.
 
 ### Add a new conversation host
 
@@ -151,4 +155,4 @@ The name **DOM Daddy**, the mascot, and all files under `extension/icons/` plus 
 
 ## Why this exists
 
-A from-scratch alternative to closed-source export extensions, with the goal of (1) keeping all extracted data inside the browser and (2) being trivially auditable — no minified bundles, no server, no analytics.
+A from-scratch export extension that keeps extraction and formatting in the browser. Load the extension directly from the repository and inspect the source alongside the vendored Defuddle parser.
