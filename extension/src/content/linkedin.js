@@ -5,7 +5,7 @@
 // per company entry: `[componentkey^="entity-collection-item-"]`. We read each
 // entry's innerText and parse it line-by-line into a Profile.
 //
-// Two innerText shapes (see CLAUDE.md "Known DOM fragility"):
+// Two innerText shapes:
 //
 //   GROUPED (multi-role at one company):
 //     {Company}

@@ -129,7 +129,7 @@ Known offender: **Suno Tracks Exporter**. Disable it (or any other download-mana
 
 ## Extending
 
-Run the regression suite with `node --test`. See [`AGENTS.md`](AGENTS.md) for DOM anchors and guidance on validating against saved pages or live tabs.
+Run the regression suite with `node --test`. Validate changes to transcript scrolling with the target tab in the foreground.
 
 ### Add a new conversation host
 

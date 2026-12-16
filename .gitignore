@@ -8,3 +8,5 @@ dist/
 .DS_Store
 extension/icons/logo.png
 /docs/in-chat-components-plan.md
+/AGENTS.md
+/CLAUDE.md
